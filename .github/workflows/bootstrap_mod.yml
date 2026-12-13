@@ -1,0 +1,40 @@
+name: Build bootstrap (com.termux.mod)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - name: Git clone
+        uses: actions/checkout@v7
+      - name: Load Docker image
+        run: ./scripts/run-docker.sh true
+      - name: Free additional disk space
+        run: ./scripts/free-space.sh
+      - name: Build bootstrap archive
+        run: ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
+      - name: Store artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: bootstrap-mod-aarch64-${{ github.sha }}
+          path: |
+            bootstrap-*.zip
+            output/*.deb
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="bootstrap-mod-$(date +%Y.%m.%d)-r${{ github.run_number }}"
+          sha256sum bootstrap-*.zip > SHA256SUMS
+          gh release create "$tag" --title "Bootstrap for com.termux.mod ($tag)" --target "${{ github.sha }}" bootstrap-*.zip SHA256SUMS
