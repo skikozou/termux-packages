@@ -23,6 +23,10 @@ TERMUX_PKG_DEPENDS="bzip2, coreutils, curl, dash, diffutils, findutils, gawk, gr
 TERMUX_PKG_RECOMMENDS="ed, dos2unix, inetutils, net-tools, patch, unzip"
 
 termux_step_pre_configure() {
+	# configure reads this from the environment and defaults to com.termux
+	export TERMUX_APP_PACKAGE="$TERMUX_APP__PACKAGE_NAME"
+	# app classes keep the com.termux namespace even when the package name changes
+	sed -i 's|@TERMUX_APP_PACKAGE@/@TERMUX_APP_PACKAGE@\.app\.|@TERMUX_APP_PACKAGE@/com.termux.app.|g' scripts/*.in
 	autoreconf -vfi
 }
 
