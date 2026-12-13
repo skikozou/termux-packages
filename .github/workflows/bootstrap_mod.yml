@@ -18,6 +18,10 @@ jobs:
     steps:
       - name: Git clone
         uses: actions/checkout@v7
+      # build-bootstraps.sh moves the zip into the checkout root as the container's builder user,
+      # which does not own the runner's checkout.
+      - name: Make checkout writable for the container
+        run: chmod a+rwx .
       - name: Load Docker image
         run: ./scripts/run-docker.sh true
       - name: Free additional disk space
