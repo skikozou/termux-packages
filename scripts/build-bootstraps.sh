@@ -246,7 +246,9 @@ create_bootstrap_archive() {
 		zip -r9 "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" ./*
 	)
 
-	mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_PACKAGES_DIRECTORY/"
+	# The docker builder's AppArmor profile only allows writes under output/.
+	mkdir -p "$TERMUX_PACKAGES_DIRECTORY/output"
+	mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_PACKAGES_DIRECTORY/output/"
 
 	echo "[*] Finished successfully (${1})."
 

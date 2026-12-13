@@ -18,10 +18,6 @@ jobs:
     steps:
       - name: Git clone
         uses: actions/checkout@v7
-      # build-bootstraps.sh moves the zip into the checkout root as the container's builder user,
-      # which does not own the runner's checkout.
-      - name: Make checkout writable for the container
-        run: chmod a+rwx .
       - name: Load Docker image
         run: ./scripts/run-docker.sh true
       - name: Free additional disk space
@@ -33,11 +29,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="bootstrap-mod-$(date +%Y.%m.%d)-r${{ github.run_number }}"
+          cp output/bootstrap-*.zip .
           sha256sum bootstrap-*.zip > SHA256SUMS
           gh release create "$tag" --title "Bootstrap for com.termux.mod ($tag)" --target "${{ github.sha }}" bootstrap-*.zip SHA256SUMS
       # upload-artifact rejects ':' in file names (deb epochs), so pack the debs into one tarball.
       - name: Pack debs
-        run: tar -cf debs-aarch64.tar -C output .
+        run: tar -cf debs-aarch64.tar -C output --exclude='bootstrap-*.zip' .
       - name: Store artifacts
         uses: actions/upload-artifact@v7
         with:
