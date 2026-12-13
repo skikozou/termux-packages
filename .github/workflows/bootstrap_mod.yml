@@ -24,13 +24,6 @@ jobs:
         run: ./scripts/free-space.sh
       - name: Build bootstrap archive
         run: ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
-      - name: Store artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: bootstrap-mod-aarch64-${{ github.sha }}
-          path: |
-            bootstrap-*.zip
-            output/*.deb
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,3 +31,13 @@ jobs:
           tag="bootstrap-mod-$(date +%Y.%m.%d)-r${{ github.run_number }}"
           sha256sum bootstrap-*.zip > SHA256SUMS
           gh release create "$tag" --title "Bootstrap for com.termux.mod ($tag)" --target "${{ github.sha }}" bootstrap-*.zip SHA256SUMS
+      # upload-artifact rejects ':' in file names (deb epochs), so pack the debs into one tarball.
+      - name: Pack debs
+        run: tar -cf debs-aarch64.tar -C output .
+      - name: Store artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: bootstrap-mod-aarch64-${{ github.sha }}
+          path: |
+            bootstrap-*.zip
+            debs-aarch64.tar
