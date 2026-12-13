@@ -3,6 +3,7 @@ TERMUX_PKG_DESCRIPTION="Front-end for the dpkg package manager"
 TERMUX_PKG_LICENSE="GPL-2.0"
 TERMUX_PKG_MAINTAINER="@termux"
 TERMUX_PKG_VERSION="2.8.4"
+TERMUX_PKG_REVISION=1
 # old tarball are removed in https://deb.debian.org/debian/pool/main/a/apt/apt_${TERMUX_PKG_VERSION}.tar.xz
 TERMUX_PKG_SRCURL="https://salsa.debian.org/apt-team/apt/-/archive/${TERMUX_PKG_VERSION}/apt-${TERMUX_PKG_VERSION}.tar.bz2"
 TERMUX_PKG_SHA256=13b4cf69639f1c1e5bdbc5b790d85c87e371a4054a51e2b512b670d3693329a0
@@ -73,7 +74,7 @@ termux_step_pre_configure() {
 
 termux_step_post_make_install() {
 	{
-		echo "# Official repos are built for /data/data/com.termux and do not work with this app."
+		echo "# Official Termux packages come from sources.list.d/termux-upstream.list (mod-apt-patch rewrites them)."
 		echo "deb ${TERMUX_REPO_URL[0]} stable main"
 	} > $TERMUX_PREFIX/etc/apt/sources.list
 

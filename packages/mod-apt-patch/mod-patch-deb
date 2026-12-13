@@ -1,0 +1,73 @@
+#!/data/data/com.termux.mod/files/usr/bin/bash
+# Rewrite an upstream Termux .deb (built for /data/data/com.termux) to install into com.termux.mod.
+# Usage: mod-patch-deb IN.deb [OUT.deb]   (OUT defaults to IN, rewritten in place)
+# Binaries get the same-length path /data/data/com.termux.mod/f (a symlink to files), text gets the real path.
+# Packages that do not install under /data/data/com.termux/files are left as they are.
+set -euo pipefail
+umask 022
+
+OLD=/data/data/com.termux/files
+SAME_LENGTH=/data/data/com.termux.mod/f
+REAL=/data/data/com.termux.mod/files
+
+in=$1 out=${2:-$1}
+[ -L "$SAME_LENGTH" ] || ln -sfn files "$SAME_LENGTH"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+root=$work/p
+dpkg-deb -R "$in" "$root"
+
+if [ ! -d "$root/data/data/com.termux/files" ]; then
+    [ "$in" -ef "$out" ] || cp "$in" "$out"
+    exit 0
+fi
+mkdir -p -m 755 "$root/data/data/com.termux.mod"
+mv "$root/data/data/com.termux/files" "$root/data/data/com.termux.mod/files"
+rmdir "$root/data/data/com.termux"
+
+export LC_ALL=C
+# Not `sed -i`: it warns on every file when it fails to set the SELinux context of its new file.
+{ grep -rlF --null "$OLD" "$root" 2>/dev/null || true; } | while IFS= read -r -d '' f; do
+    [ -L "$f" ] && continue
+    if grep -qI . "$f"; then new=$REAL; else new=$SAME_LENGTH; fi
+    sed "s|$OLD|$new|g" "$f" > "$work/tmp"
+    cat "$work/tmp" > "$f"
+done
+
+# Termux's own packages also name the app package (am components, /data/data/com.termux/cache), which
+# no same-length rewrite can fix; those must come from the com.termux.mod build of the package.
+leftover=$(grep -raohE 'com\.termux(\.[A-Za-z_]+)?' "$root" | grep -vxE 'com\.termux\.(mod|app)' | sort | uniq -c || true)
+if [ -n "$leftover" ]; then
+    echo "mod-patch-deb: $(basename "$in") refers to the com.termux app beyond its file paths; install it from the com.termux.mod repository instead:" >&2
+    echo "$leftover" >&2
+    exit 3
+fi
+
+find "$root" -type l | while IFS= read -r l; do
+    target=$(readlink "$l")
+    case $target in
+        "$OLD"*) ln -sfn "$REAL${target#"$OLD"}" "$l" ;;
+    esac
+done
+
+if [ -f "$root/DEBIAN/md5sums" ]; then
+    (cd "$root" && find . -path ./DEBIAN -prune -o -type f -printf '%P\0' | sort -z | xargs -0 -r md5sum) > "$work/md5sums"
+    mv "$work/md5sums" "$root/DEBIAN/md5sums"
+fi
+
+# `dpkg-deb -b` rejects conffiles that are not in the package, which some upstream debs list.
+if [ -f "$root/DEBIAN/conffiles" ]; then
+    while IFS= read -r line; do
+        if [ -e "$root${line##* }" ]; then printf '%s\n' "$line"; fi
+    done < "$root/DEBIAN/conffiles" > "$work/conffiles"
+    if [ -s "$work/conffiles" ]; then mv "$work/conffiles" "$root/DEBIAN/conffiles"; else rm "$root/DEBIAN/conffiles"; fi
+fi
+
+# Upstream ships some maintainer scripts as 0700, which `dpkg-deb -b` rejects.
+for s in preinst postinst prerm postrm config; do
+    [ -f "$root/DEBIAN/$s" ] && chmod 755 "$root/DEBIAN/$s"
+done
+
+dpkg-deb -Zxz -b "$root" "$work/out.deb" >/dev/null
+mv "$work/out.deb" "$out"

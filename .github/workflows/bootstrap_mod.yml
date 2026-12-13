@@ -15,12 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Same list as scripts/generate-bootstraps.sh pulls, plus packages only offered in the repository.
+  # Same list as scripts/generate-bootstraps.sh pulls, plus mod-apt-patch (also added to the bootstrap).
   TARGET_PACKAGES: >-
     apt bash bzip2 command-not-found coreutils curl dash diffutils findutils gawk grep gzip
     less procps psmisc sed tar termux-core termux-exec termux-keyring termux-tools util-linux
     xz-utils ed debianutils dos2unix inetutils lsof nano net-tools patch unzip
-    tmux openssh
+    mod-apt-patch
 
 jobs:
   build:
@@ -87,7 +87,7 @@ jobs:
           chmod -R a+rX site
       - name: Generate bootstrap
         if: steps.select.outputs.packages != ''
-        run: ./scripts/generate-bootstraps.sh --architectures aarch64 --repository "file://$PWD/site"
+        run: ./scripts/generate-bootstraps.sh --architectures aarch64 --repository "file://$PWD/site" --add mod-apt-patch
       - name: Publish release
         if: steps.select.outputs.packages != ''
         env:

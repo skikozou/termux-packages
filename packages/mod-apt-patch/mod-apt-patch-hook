@@ -1,0 +1,13 @@
+#!/data/data/com.termux.mod/files/usr/bin/bash
+# apt DPkg::Pre-Install-Pkgs hook.
+# apt has already checked the downloaded files against the repository, so they are rewritten in place
+# right before dpkg unpacks them. apt passes one .deb path per line on stdin.
+set -euo pipefail
+
+while IFS= read -r f; do
+    case $f in
+        *.deb) [ -f "$f" ] || continue ;;
+        *) continue ;;
+    esac
+    /data/data/com.termux.mod/files/usr/bin/mod-patch-deb "$f"
+done
