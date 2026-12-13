@@ -43,6 +43,9 @@ declare -a PACKAGES=()
 # By default it is empty, but can be filled with option '--add'.
 declare -a ADDITIONAL_PACKAGES=()
 
+# Packages that belong in the bootstrap, filled by resolve_runtime_packages
+declare -A RUNTIME_PACKAGES=()
+
 # A list of already extracted packages
 declare -a EXTRACTED_PACKAGES=()
 
@@ -51,7 +54,7 @@ declare -a BUILD_PACKAGE_OPTIONS=()
 
 # Check for some important utilities that may not be available for
 # some reason.
-for cmd in ar awk curl grep gzip find sed tar xargs xz zip; do
+for cmd in ar awk curl dpkg-deb grep gzip find sed tar xargs xz zip; do
 	if [ -z "$(command -v $cmd)" ]; then
 		echo "[!] Utility '$cmd' is not available in PATH."
 		exit 1
@@ -93,6 +96,72 @@ build_package() {
 
 }
 
+# Fill RUNTIME_PACKAGES with PACKAGES and everything they reach through
+# Depends/Pre-Depends. output/ also holds debs that were built only as
+# build dependencies, and those must not end up in the bootstrap.
+resolve_runtime_packages() {
+
+	local package_arch="$1"
+	local deb name field value provides="" alternative group found
+	local -A raw_depends=() provided_by=()
+	local -a queue groups alternatives
+
+	for deb in "$TERMUX_BUILT_DEBS_DIRECTORY"/*.deb; do
+		[[ "$deb" =~ _(${package_arch}|all)\.deb$ ]] || continue
+		name=""
+		value=""
+		while IFS= read -r field; do
+			case "$field" in
+				Package:*) name="${field#Package: }" ;;
+				Depends:*|Pre-Depends:*) value+=",${field#*: }" ;;
+				Provides:*) provides="${field#Provides: }" ;;
+			esac
+		done < <(dpkg-deb -f "$deb" Package Depends Pre-Depends Provides)
+		[ -n "$name" ] || continue
+		raw_depends["$name"]="$(echo "$value" | sed -E 's/\([^)]*\)//g; s/:[a-z0-9]+//g; s/[[:space:]]+//g')"
+		if [ -n "${provides:-}" ]; then
+			for alternative in $(echo "$provides" | sed -E 's/\([^)]*\)//g; s/,/ /g'); do
+				provided_by["$alternative"]="$name"
+			done
+		fi
+		provides=""
+	done
+
+	RUNTIME_PACKAGES=()
+	queue=("${PACKAGES[@]}")
+	while [ ${#queue[@]} -gt 0 ]; do
+		name="${queue[0]}"
+		queue=("${queue[@]:1}")
+		if [ -z "${raw_depends[$name]+x}" ] && [ -n "${provided_by[$name]:-}" ]; then
+			name="${provided_by[$name]}"
+		fi
+		[ -z "${RUNTIME_PACKAGES[$name]:-}" ] || continue
+		if [ -z "${raw_depends[$name]+x}" ]; then
+			echo "[!] No deb found for dependency '$name', skipping it."
+			continue
+		fi
+		RUNTIME_PACKAGES["$name"]=1
+		IFS=',' read -r -a groups <<< "${raw_depends[$name]}"
+		for group in "${groups[@]}"; do
+			[ -n "$group" ] || continue
+			IFS='|' read -r -a alternatives <<< "$group"
+			found="${alternatives[0]}"
+			for alternative in "${alternatives[@]}"; do
+				if [ -n "${raw_depends[$alternative]+x}" ] || [ -n "${provided_by[$alternative]:-}" ]; then
+					found="$alternative"
+					break
+				fi
+			done
+			queue+=("$found")
+		done
+	done
+
+	echo $'\n\n\n'"Runtime packages (${#RUNTIME_PACKAGES[@]}):"
+	printf '%s\n' "${!RUNTIME_PACKAGES[@]}" | sort | tr '\n' ' '
+	echo
+
+}
+
 # Extract *.deb files to the bootstrap root.
 extract_debs() {
 
@@ -130,6 +199,11 @@ extract_debs() {
 
 		if [[ "$current_package_name" == *"-static" ]]; then
 			echo "[*] Skipping static package '$deb'..."
+			continue
+		fi
+
+		if [ -z "${RUNTIME_PACKAGES[$current_package_name]:-}" ]; then
+			echo "[*] Skipping '$deb', not a runtime dependency..."
 			continue
 		fi
 
@@ -480,6 +554,8 @@ main() {
 			build_package "$TERMUX_ARCH" "$package_name" || return $?
 			set -e
 		done
+
+		resolve_runtime_packages "$TERMUX_ARCH"
 
 		# Extract all debs.
 		extract_debs "$TERMUX_ARCH" || return $?
