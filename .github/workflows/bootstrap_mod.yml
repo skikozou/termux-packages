@@ -1,7 +1,12 @@
-name: Build bootstrap (com.termux.mod)
+name: Build packages and bootstrap (com.termux.mod)
 
 on:
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: 'Packages to build even if the repository has the same version ("all" for every target)'
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -9,36 +14,94 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+env:
+  # Same list as scripts/generate-bootstraps.sh pulls, plus packages only offered in the repository.
+  TARGET_PACKAGES: >-
+    apt bash bzip2 command-not-found coreutils curl dash diffutils findutils gawk grep gzip
+    less procps psmisc sed tar termux-core termux-exec termux-keyring termux-tools util-linux
+    xz-utils ed debianutils dos2unix inetutils lsof nano net-tools patch unzip
+    tmux
+
 jobs:
   build:
     permissions:
       contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     runs-on: ubuntu-26.04
     timeout-minutes: 360
     steps:
       - name: Git clone
         uses: actions/checkout@v7
+      - name: Fetch published repository
+        id: fetch
+        run: |
+          if ./scripts/mod/fetch-repo.sh "$(jq -r .packages.url repo.json)" site; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            rc=$?
+            [[ $rc == 2 ]] || exit $rc
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Select packages to build
+        id: select
+        env:
+          PUBLISHED: ${{ steps.fetch.outputs.published }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          packages_file=site/dists/stable/main/binary-aarch64/Packages
+          if [[ "$PUBLISHED" != true || "$REBUILD" == all ]]; then
+            packages_file=/dev/null
+            REBUILD=
+          fi
+          build=$( { ./scripts/mod/changed-packages.sh "$packages_file" $TARGET_PACKAGES
+                     ./scripts/mod/changed-packages.sh /dev/null $REBUILD; } | sort -u | xargs)
+          echo "packages=$build" >> "$GITHUB_OUTPUT"
+          echo "Packages to build: ${build:-none}"
       - name: Load Docker image
+        if: steps.select.outputs.packages != ''
         run: ./scripts/run-docker.sh true
       - name: Free additional disk space
+        if: steps.select.outputs.packages != ''
         run: ./scripts/free-space.sh
-      - name: Build bootstrap archive
-        run: ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
+      # -I downloads unchanged dependencies from the published repository instead of building them.
+      - name: Build packages
+        if: steps.select.outputs.packages != ''
+        env:
+          INSTALL_DEPS: ${{ steps.fetch.outputs.published == 'true' && '-I' || '' }}
+          PACKAGES: ${{ steps.select.outputs.packages }}
+        run: ./scripts/run-docker.sh ./build-package.sh $INSTALL_DEPS -a aarch64 $PACKAGES
+      - name: Update repository
+        if: steps.select.outputs.packages != ''
+        env:
+          MOD_REPO_GPG_KEY: ${{ secrets.MOD_REPO_GPG_KEY }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq apt-utils jq zip
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --import <<< "$MOD_REPO_GPG_KEY"
+          ./scripts/mod/update-repo.sh site output/*.deb
+          chmod -R a+rX site
+      - name: Generate bootstrap
+        if: steps.select.outputs.packages != ''
+        run: ./scripts/generate-bootstraps.sh --architectures aarch64 --repository "file://$PWD/site"
       - name: Publish release
+        if: steps.select.outputs.packages != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="bootstrap-mod-$(date +%Y.%m.%d)-r${{ github.run_number }}"
-          cp output/bootstrap-*.zip .
           sha256sum bootstrap-*.zip > SHA256SUMS
           gh release create "$tag" --title "Bootstrap for com.termux.mod ($tag)" --target "${{ github.sha }}" bootstrap-*.zip SHA256SUMS
-      # upload-artifact rejects ':' in file names (deb epochs), so pack the debs into one tarball.
-      - name: Pack debs
-        run: tar -cf debs-aarch64.tar -C output --exclude='bootstrap-*.zip' .
-      - name: Store artifacts
-        uses: actions/upload-artifact@v7
+      - name: Upload repository
+        if: steps.select.outputs.packages != ''
+        uses: actions/upload-pages-artifact@v5
         with:
-          name: bootstrap-mod-aarch64-${{ github.sha }}
-          path: |
-            bootstrap-*.zip
-            debs-aarch64.tar
+          path: site
+      - name: Deploy repository
+        id: deploy
+        if: steps.select.outputs.packages != ''
+        uses: actions/deploy-pages@v5

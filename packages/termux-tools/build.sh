@@ -31,7 +31,11 @@ termux_step_pre_configure() {
 }
 
 termux_step_post_make_install() {
-	TERMUX_PKG_CONFFILES="$(cat "$TERMUX_PKG_BUILDDIR/conffiles")"
+	# pkg picks a mirror from these files, so leave only the mod repository
+	local mirrors="$TERMUX_PREFIX/etc/termux/mirrors"
+	printf 'WEIGHT=10\nMAIN="%s"\n' "${TERMUX_REPO_URL[0]}" > "$mirrors/default"
+	find "$mirrors" -mindepth 2 -type f -delete
+	TERMUX_PKG_CONFFILES="$(grep -v '^etc/termux/mirrors/[^/]*/' "$TERMUX_PKG_BUILDDIR/conffiles")"
 }
 
 termux_step_create_debscripts() {
